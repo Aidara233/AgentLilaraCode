@@ -67,7 +67,29 @@ internal static class ToolArgs
     }
 
     /// <summary>
-    /// 取一个**字符串数组**字段（`release` 的 `scope`）。缺失 / 不是数组 / 元素不是字符串 /
+    /// **「你发的是……」那一句**（2026-11-25）。
+    ///
+    /// <para>⚠️ <b>为什么一条失败的结果必须带上它</b>：模型看不见自己发过什么时，
+    /// 「缺少 `path` 参数」这句话对它没有任何信息量——它会**照着同一个猜法再发一遍**
+    /// （实测：盘上「缺少 `path` 参数」出现 45 次，「计划参数格式不正确」32 次，
+    /// 而每次都只是换了个说法继续猜）。带上原文，它一眼就能看出「我把它叫成了 file」。</para>
+    ///
+    /// <para>⚠️ <b>截断是必须的</b>：参数可能很长（`write` 一整个文件），把整份原文塞进结果
+    /// 会让一条错误提示占掉几 KB。⇒ 只给开头，并**如实说**后面还有多少。</para>
+    ///
+    /// <para>⚠️ <b>没给参数时什么都不说</b>：那时「原文」是空的，多说一句只是噪音——
+    /// 而「键名写错了」与「一个键都没给」是两种不同的错，前者才需要回声。</para>
+    /// </summary>
+    public static string Echo(string? argumentsJson, int max = 300)
+    {
+        if (string.IsNullOrWhiteSpace(argumentsJson)) return "";
+
+        var text = argumentsJson.Length <= max ? argumentsJson : argumentsJson[..max];
+        var more = argumentsJson.Length <= max ? "" : $"……（后面还有 {argumentsJson.Length - max} 字节）";
+        return $"\n你发的是：`{text}{more}`";
+    }
+
+    /// <summary>取一个**字符串数组**字段（`release` 的 `scope`）。缺失 / 不是数组 / 元素不是字符串 /
     /// 整段不是 JSON ⇒ <c>null</c>。
     ///
     /// <para>⚠️ <b>「元素不是字符串 ⇒ 整份 <c>null</c>」是刻意的</b>，不是偷懒：
@@ -325,7 +347,11 @@ public sealed class ReadTool : ITool
         var rel = ToolArgs.String(call.ArgumentsJson, "path");
         if (string.IsNullOrWhiteSpace(rel))
         {
-            return Task.FromResult(ToolText.Of("缺少 `path` 参数。要读哪个文件？"));
+            // ⚠️ **带上「你发的是」**（2026-11-25）：盘上这句出现过 45 次（`read` / `write` /
+            // `update` 三家合起来），而它从前只说了「缺 `path`」——模型**看不到自己把那个键
+            // 叫成了什么**，于是下一轮换个写法接着猜。
+            return Task.FromResult(ToolText.Of(
+                "缺少 `path` 参数（这个工具只认这个词）。要读哪个文件？" + ToolArgs.Echo(call.ArgumentsJson)));
         }
 
         var full = context.ResolvePath(rel);

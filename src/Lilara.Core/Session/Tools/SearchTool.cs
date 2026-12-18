@@ -68,7 +68,7 @@ public sealed class SearchTool : ITool
         var pattern = ToolArgs.String(call.ArgumentsJson, "pattern");
         if (string.IsNullOrWhiteSpace(pattern))
         {
-            return Task.FromResult(ToolText.Of("缺少 `pattern` 参数。要搜什么？"));
+            return Task.FromResult(ToolText.Of("缺少 `pattern` 参数。要搜什么？" + ToolArgs.Echo(call.ArgumentsJson)));
         }
 
         var rel = ToolArgs.String(call.ArgumentsJson, "path");

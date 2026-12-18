@@ -159,7 +159,7 @@ public sealed class ShellTool : ITool
     {
         var command = ToolArgs.String(call.ArgumentsJson, "command");
         if (string.IsNullOrWhiteSpace(command))
-            return ToolText.Of("缺少 `command` 参数。要跑什么命令？");
+            return ToolText.Of("缺少 `command` 参数。要跑什么命令？" + ToolArgs.Echo(call.ArgumentsJson));
 
         if (context.Shell is not { } shell)
             return ToolText.Of("这个会话没有 shell 上下文，命令不可用。");
@@ -214,7 +214,7 @@ public sealed class ShellTool : ITool
     {
         var command = ToolArgs.String(call.ArgumentsJson, "command");
         if (string.IsNullOrWhiteSpace(command))
-            return ToolText.Of("缺少 `command` 参数。要跑什么命令？");
+            return ToolText.Of("缺少 `command` 参数。要跑什么命令？" + ToolArgs.Echo(call.ArgumentsJson));
 
         if (context.Shell is not { } shell)
             return ToolText.Of("这个会话没有 shell 上下文，命令不可用。");

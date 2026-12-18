@@ -75,7 +75,32 @@ public abstract record Block
     public sealed record ToolUseBlock(
         string CallId,
         string Name,
-        [property: JsonConverter(typeof(JsonRawConverter))] string Arguments) : Block;
+        string Arguments) : Block
+    {
+        // ⚠️ **归一必须在访问器里，不能只写在属性初始化器上**——与 `ReasoningBlock.Kind`
+        // 同一个写法、同一个理由：`record` 的 `with { … }` 与 STJ 的反序列化都走 `init` setter，
+        // 绕过属性初始化器 ⇒ 只写初始化器的话，「读回来的那份」与「新造的那份」形状会分叉。
+        private readonly string _arguments = ToolArguments.Normalize(Arguments);
+
+        /// <summary>
+        /// **参数原文**（逐字，`01` §9），但**一定是合法 JSON 对象**。
+        ///
+        /// <para>⚠️ <b>「逐字」与「一定合法」看起来冲突，而它们的边界在 <see cref="ToolArguments.Normalize"/>
+        /// 那三条规则里</b>：本来就是合法对象 ⇒ 一个字节都不动；其余（截断 / 空串 / 非对象）
+        /// ⇒ 原文装进一个保留键的对象。理由见那边的注释——核心是「整步落不了盘」比
+        /// 「那一段坏参数少了一点形状」坏得多。</para>
+        ///
+        /// <para>⚠️ <b>因此模型看见的仍是它自己发过的原文</b>（保留键那一格里），
+        /// 而执行层靠 <see cref="ToolArguments.UnparsableOf"/> 认出这种块：
+        /// 它**不执行**，回一条带原文与必填参数的结果。</para>
+        /// </summary>
+        [JsonConverter(typeof(JsonRawConverter))]
+        public string Arguments
+        {
+            get => _arguments;
+            init => _arguments = ToolArguments.Normalize(value);
+        }
+    }
 
     /// <summary>
     /// 一张**图片**。字节住库里（`store/&lt;sha256&gt;`），这里只存地址与媒体类型。

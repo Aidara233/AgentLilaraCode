@@ -169,7 +169,9 @@ public static class OpenAiResponsesResponse
     ///
     /// <para>⚠️ <b>缺 `call_id` / `name` 的项返回 <c>null</c>（跳过）</b>：没有 id 就没法配对，
     /// 落进记录是一条悬空的 `tool_use` ⇒ 下一步上游 400（`01` §3.6）。
-    /// 而 `arguments` 缺失给 <c>{}</c>——空对象是合法 JSON，<c>null</c> 会让落盘那道闸抛。</para>
+    /// 而 `arguments` 缺失给 <c>{}</c>——那是「没给参数」的意思，与「给了一个空对象」同一件事，
+    /// 而 <c>null</c> 在这里会被 <see cref="ToolArguments.Normalize"/> 包起来（它是坏参数的一种）。
+    /// ⚠️ 走到块那一层之前，这里多给一个 <c>{}</c> 是**多余但无害**的：两者最终都合法。</para>
     /// </summary>
     private static Block.ToolUseBlock? FunctionCallOf(JsonElement item)
     {

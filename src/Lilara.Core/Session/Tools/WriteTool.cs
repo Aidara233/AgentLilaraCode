@@ -64,14 +64,16 @@ public sealed class WriteTool : ITool
     {
         var rel = ToolArgs.String(call.ArgumentsJson, "path");
         if (string.IsNullOrWhiteSpace(rel))
-            return Task.FromResult(ToolText.Of("缺少 `path` 参数。要写哪个文件？"));
+            return Task.FromResult(ToolText.Of(
+                "缺少 `path` 参数（这个工具只认这个词）。要写哪个文件？" + ToolArgs.Echo(call.ArgumentsJson)));
 
         // ⚠️ **`content` 单独判「键在不在」**：空串是**合法**的（= 一个空文件），
         // 而 `ToolArgs.String` 对「键缺失」与「值就是空串」给出同一个结果
         // ⇒ 不分开的话，「忘了给 content」会变成一次**静默的清空**。
         // （同 `update` 的 `new` 那条：两处用的是同一个 `ToolPaths.HasKey`。）
         if (!ToolPaths.HasKey(call.ArgumentsJson, "content"))
-            return Task.FromResult(ToolText.Of("缺少 `content` 参数。要写进去什么？（给空串 = 空文件。）"));
+            return Task.FromResult(ToolText.Of(
+                "缺少 `content` 参数。要写进去什么？（给空串 = 空文件。）" + ToolArgs.Echo(call.ArgumentsJson)));
 
         var content = ToolArgs.String(call.ArgumentsJson, "content") ?? "";
         var bytes = Encoding.UTF8.GetBytes(content);

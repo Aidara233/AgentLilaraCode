@@ -182,8 +182,17 @@ public class MixedAskTests : IDisposable
                 ? awaiting.Ask.Items
                 : AskTool.ItemsOf(_store, handle.ProjectKey, handle.SessionId, paused.CallId);
 
+            // ⚠️ **Verbatim 那一格（参数原文）按「没改」来答**（2026-11-25）。
+            // 从前这里把所有项都填成「答-<id>」，而授权卡的唯一一项 id 就是 `arguments`
+            // ⇒ 等于往「改写后的参数」里填一段不是 JSON 的文字，于是那次调用拿到的参数是
+            // `答-arguments`。⚠️ 那不是一个**设计过**的行为：执行层现在会拒掉读不出来的参数
+            // （见 `ToolArgumentShapeTests`），而这条用例要钉的是「批准之后真的跑了」。
+            // ⇒ 回填原值 ⇒ 哈希相同 ⇒ `Stepper.Amended` 判定「没改」⇒ 用模型原来那份参数。
             var answers = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var item in items) answers[item.Id] = "答-" + item.Id;
+            foreach (var item in items)
+                answers[item.Id] = item is { Shape: AskShape.Verbatim, Fields.Count: > 0 }
+                    ? item.Fields[0].Value ?? "{}"
+                    : "答-" + item.Id;
             if (paused.Kind == AskKind.Permission) answers["decision"] = "allow";
 
             var before = paused.AskId;

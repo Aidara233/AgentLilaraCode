@@ -24,6 +24,13 @@ namespace Lilara.Core.Kernel;
 /// <para>⚠️ <b>本转换器只用来标在「参数」这类字段上</b>，不是全局的 <c>string</c> 转换器：
 /// 全局装它会让**每个**字符串都被当成 JSON 解析（`"hi"` 会被当 JSON 文本解析成功，
 /// 而 `你好` 直接抛）。标在字段上，意图也在字段上。</para>
+///
+/// <para>⚠️ <b>「写出会抛」这条纪律现在的守卫在上游，不在这里</b>（2026-11-25）：
+/// 标着本转换器的那一格（<see cref="Block.ToolUseBlock.Arguments"/>）在**造块时**就已经过
+/// <see cref="ToolArguments.Normalize"/> ⇒ 它一定是合法 JSON 对象。这里**仍然**用
+/// <c>skipInputValidation: false</c> 写出（它管的是「写出方有 bug 时立刻显形」），
+/// 而那条 bug 的形状从「模型给了坏参数」变成了「有人绕过了块的访问器」。
+/// ⚠️ 从前那两种形状分不开，代价是**整步落不了盘**——见 <see cref="ToolArguments"/> 的类注释。</para>
 /// </summary>
 public sealed class JsonRawConverter : JsonConverter<string>
 {

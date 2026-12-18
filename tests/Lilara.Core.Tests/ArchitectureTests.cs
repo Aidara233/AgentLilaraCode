@@ -37,7 +37,9 @@ public class ArchitectureTests
         // 27 → 28（2026-11-06 工具容量批）：见那一批的提交。
         // 28 → 29（2026-11-07 工具时限批）：加了 `ToolCalls.cs`（一次工具调用的通用上限 + `tools.json` 的形状）。
         // 29 → 30（runtime metadata）：加了 `RuntimeInfoSnapshot.cs`（核心生成的系统运行数据视图）。
-        Assert.Equal(30, files.Length);
+        // 30 → 31（2026-11-25 工具参数形状批）：加了 `ToolArguments.cs`（把模型给的参数原文
+        //   压成恒合法的 JSON 对象——理由见那边的类注释：不合法的参数从前会让**整步落不了盘**）。
+        Assert.Equal(31, files.Length);
 
         var offenders = files
             .SelectMany(f => ExternalUsings(f).Select(u => $"{Path.GetFileName(f)}:{u.Line}  {u.Text}"))

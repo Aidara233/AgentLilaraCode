@@ -242,7 +242,7 @@ public static class CorePrompts
     /// ⇒ 谁想「让推进更硬」，要改的是这里，而不是在 `CommandDispatcher` 里加一条停点。</para>
     /// </summary>
     public const string StepPlanDirective =
-        "当前步：以计划里 ▶ 那条叶子为准——它的正文就是这一步要做的事。"
+        "当前步：以计划里 ▶ 那条叶子为准——标题和可选的正文说明这一步要做的事。"
         + "它完成之后调用 advance_plan 把它推进掉，然后接着做下一个 ▶ 叶子，不必等用户再说一句。"
         + "计划空了、或某条叶子需要用户决定 / 缺少关键输入时，停下来汇报。";
 
@@ -286,7 +286,7 @@ public static class CorePrompts
     /// </summary>
     public const string PlanModeDirective =
         "规划模式：现在只调整计划，不动手执行。用 plan 把路线写成树——分支用来分组，"
-        + "叶子写清正文（叶子是之后要真正做的一件事）。结构定好之后就停下，等用户切到行动模式。";
+        + "叶子标题写清要做的事，需要时补充正文。结构定好之后就停下，等用户切到行动模式。";
 
     /// <summary>
     /// 压缩指令线（2026-10-22，压缩改成工具那一批）。⚠️ 与 <see cref="GoalDirective"/> 同形：

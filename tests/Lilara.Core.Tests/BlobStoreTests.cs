@@ -122,13 +122,26 @@ public class BlockShapeTests
         Assert.Equal(new Block.ToolUseBlock("c1", "read", args), back);
     }
 
-    // ⚠️ 参数不是合法 JSON ⇒ **当场抛**，不许把垃圾写进只追加的历史里（写进去就一直在）。
+    // ⚠️ **参数不是合法 JSON ⇒ 不许**把垃圾写进只追加的历史里……但「不许」的落点变了
+    //（2026-11-25 改口）：从前是**写出时抛**，而抛的代价不是「一条记录少写」——
+    // 它让**整个步**落不了盘（模型那条消息 + 那批工具结果 + 真的发生过的副作用一起消失），
+    // 而模型给坏参数是常态（截断 / 空串 / 非对象）。
+    // ⇒ 今天改成**造块时就归一**：原文装进一个保留键的对象（`ToolArguments.Normalize`），
+    // 于是「盘上永远是合法 JSON」这条纪律原样成立，而落盘不再有机会抛。
+    // 代价与边界（原文少的那点形状、以及为什么不算格式变更）写在 `ToolArguments` 的类注释里。
     [Fact]
-    public void ToolUseBlock_WithInvalidArguments_ThrowsOnSerialize()
+    public void ToolUseBlock_WithInvalidArguments_IsNormalizedInsteadOfThrowing()
     {
         var block = new Block.ToolUseBlock("c1", "read", "这不是 JSON");
 
-        Assert.ThrowsAny<System.Text.Json.JsonException>(() => Json.StableSerialize(block));
+        var json = Json.StableSerialize(block);
+        Assert.Contains("\"__lilaraRawArguments\":\"这不是 JSON\"", json, StringComparison.Ordinal);
+
+        // 原文一个字不少地还在（模型下一步看得见自己发过什么）。
+        Assert.Equal("这不是 JSON", ToolArguments.UnparsableOf(block.Arguments));
+
+        // 往返不漂。
+        Assert.Equal(block, System.Text.Json.JsonSerializer.Deserialize<Block>(json, Json.Options));
     }
 
     // 图文混排：文本与图片是**兄弟块**，不许折进一段文本（01 §3.6）。

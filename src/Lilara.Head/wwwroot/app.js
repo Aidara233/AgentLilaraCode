@@ -1749,7 +1749,7 @@ async function diagnoseOrigin() {
 //   `{ active, remaining, currentId, currentTitle, tree }`
 // 头因此只需要下面一个渲染函数。⚠️ 曾经三处形状不同（一处给节点数组、一处给 `{nodes,…}` 对象），
 // 结果同一个函数有一半路径把"有计划"画成"还没有计划"——别再把 `tree` 拆开传参。
-// ⚠️ **三个按钮都是「整份交回核心」的入口**：结构判定（id 唯一、叶子必须有正文、深度/节点上限）
+// ⚠️ **三个按钮都是「整份交回核心」的入口**：结构判定（id 唯一、深度/节点上限）
 // 只有核心的 `PlanTree` 一处；头先自己判一遍就是第二份判据，判宽判窄都会与核心分叉。
 let planSummary = null;  // 最近一次从核心拿到的摘要（画树与「删除选中」共用它）
 let planSelected = null; // 用户点中的节点 id（删除要它；纯视图状态，不是真相）
@@ -1790,7 +1790,7 @@ function renderPlan(summary) {
         planSelected = planSelected === n.id ? null : n.id;
         renderPlan(planSummary);
       };
-      row.title = leaf ? (n.body || "（没有正文——核心会拒收这样的叶子）") : "分支";
+      row.title = leaf ? (n.body || "（没有正文）") : "分支";
       box.appendChild(row);
       if (n.children) draw(n.children, depth + 1);
     }
@@ -1864,11 +1864,10 @@ function wirePlanPanel() {
   };
 
   $("plan-insert").onclick = () => {
-    // 追加一条**叶子**到根：叶子必须有正文（核心的判据），所以给它一句占位正文，
-    // 用户再在文本框里改。⚠️ 不塞空串——那会被核心当场拒掉，看起来像按钮坏了。
+    // 追加一条只有标题的叶子，正文可按需补充。
     putPlan({
       operation: "insert",
-      nodes: [{ title: "新节点", body: "（在这里写这一步要做什么）" }],
+      nodes: [{ title: "新节点" }],
     });
   };
 

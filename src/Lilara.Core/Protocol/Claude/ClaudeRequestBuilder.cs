@@ -317,15 +317,25 @@ public static class ClaudeRequestBuilder
     /// 上游对工具参数**不做逐字比对**（它只解析语义），所以这不构成 400 风险；
     /// 而<b>记录层那一份仍是逐字</b>的——两件事别混。</para>
     ///
-    /// <para>⚠️ 参数不是 JSON 对象时**抛**：`ToolUseBlock` 在落盘时已经校验过合法性
-    /// （`JsonRawConverter` 的写出会抛），走到这里还不合法说明那份记录被人手改坏了。</para>
+    /// <para>⚠️ <b>参数不是 JSON 对象时不抛，退回空对象</b>（2026-11-25 改口）。
+    /// 从前这里抛，理由是「`ToolUseBlock` 在落盘时已经校验过合法性（`JsonRawConverter` 的写出会抛），
+    /// 走到这里还不合法说明那份记录被人手改坏了」。⚠️ <b>两句里前一句已经不成立</b>
+    /// （2026-11-25 起合法性由 <see cref="Block.ToolUseBlock"/> 的访问器保证，
+    /// 见 <see cref="ToolArguments.Normalize"/>），而后一句的形状**正是 `BlockKinds` 说的那道单向门**：
+    /// 一条手改坏的记录会让这个会话**从此每一次请求都炸在同一个块上**（记录只追加、删不掉）。
+    /// ⇒ 编不出字典时给 <c>{}</c>：这一次请求仍然合法，模型那边看到的是「没给参数」，
+    /// 而原文还在记录里、工具结果里也回显过它——比「永远说不出话」好得多。</para>
     /// </summary>
     private static Dictionary<string, JsonElement> ParseInput(CanonicalBlock.ToolUseBlock u)
     {
-        var parsed = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(u.Arguments);
-
-        return parsed ?? throw new ArgumentException(
-            $"工具 '{u.Name}' 的参数不是 JSON 对象：{u.Arguments}", nameof(u));
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(u.Arguments) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     // 工具表 → 协议工具定义。空表 ⇒ null（**整个键不发**），与 System 同一条判据。

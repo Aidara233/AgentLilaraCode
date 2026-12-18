@@ -322,11 +322,12 @@ public class ControlServerTests : IAsyncLifetime
         Assert.Equal(1, state.GetProperty("plan").GetProperty("remaining").GetInt32());
         Assert.Equal(id, state.GetProperty("plan").GetProperty("currentId").GetString());
 
-        // ③ 结构不合法的载荷要**说人话地拒**（400 + 理由），不是 500：叶子没有正文是核心的判据。
+        // ③ 结构不合法的载荷要**说人话地拒**（400 + 理由），不是 500：
+        // 标题为空白是核心的判据（body 可省之后，标题是唯一必填的那一格——见 `PlanOptionalBodyTests`）。
         var bad = await Client.PutAsync(Http($"/sessions/{sid}/plan"), JsonBody(
-            """{"operation":"overwrite","nodes":[{"title":"没有正文的叶子"}]}"""));
+            """{"operation":"overwrite","nodes":[{"title":"   "}]}"""));
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, bad.StatusCode);
-        Assert.Contains("正文", await bad.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Contains("标题", await bad.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
         // ④ remove 掉唯一那条 ⇒ 计划空：`active=false`、`remaining=0`（`plan` 里只剩两格，null 被省掉）。
         var remove = await Client.PutAsync(Http($"/sessions/{sid}/plan"), JsonBody(
@@ -352,6 +353,33 @@ public class ControlServerTests : IAsyncLifetime
         Assert.Equal(System.Net.HttpStatusCode.OK, overwrite.StatusCode);
         var stillT0 = await GetJson($"/sessions/{sid}/state");
         Assert.Equal("长期目标", stillT0.GetProperty("plan").GetProperty("t0").GetProperty("title").GetString());
+    }
+
+    /// <summary>
+    /// **只有标题的叶子是合法的**（2026-12-04 改的判据，2026-12-11 在这里钉住）。
+    ///
+    /// <para>⚠️ 这条 HTTP 路是头那三个按钮真正走的那一条：在此之前叶子必须有正文，
+    /// 而「追加节点」按钮只能替用户塞一句占位正文。判据一改，**端点上多出来的一格**
+    /// 就是「不带 body 的节点也 200」——只在内核层测过的话，这条路上漂回 400 没人会发现。</para>
+    /// </summary>
+    [Fact]
+    public async Task Plan_Endpoint_AcceptsATitleOnlyLeaf()
+    {
+        var created = await _dispatcher.DispatchAsync(new CoreCommand.SessionCreate(), "c", false, CancellationToken.None);
+        var sid = ((Ack.Accepted)created.Ack).SessionId!;
+
+        var put = await Client.PutAsync(Http($"/sessions/{sid}/plan"), JsonBody(
+            "{\"operation\":\"overwrite\",\"nodes\":[{\"title\":\"只有标题\"}]}"));;
+        Assert.Equal(System.Net.HttpStatusCode.OK, put.StatusCode);
+
+        var plan = await GetJson($"/sessions/{sid}/plan");
+        var tree = plan.GetProperty("plan").GetProperty("tree");
+        Assert.Equal(1, tree.GetArrayLength());
+        Assert.Equal("只有标题", tree[0].GetProperty("title").GetString());
+        // `body` 省掉（`null` 在线上被 `WhenWritingNull` 省掉），并不等于「空正文」——两格都接受。
+        Assert.True(!tree[0].TryGetProperty("body", out var body) || body.ValueKind == JsonValueKind.Null);
+        // 它照样是**可推进的当前叶子**，不是分支——`currentTitle` 说的就是它。
+        Assert.Equal("只有标题", plan.GetProperty("plan").GetProperty("currentTitle").GetString());
     }
 
     private static StringContent JsonBody(string body) => new(body, Encoding.UTF8, "application/json");

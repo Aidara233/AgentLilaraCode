@@ -227,15 +227,22 @@ public sealed class GitReadTool : ITool
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return "参数必须是 JSON 对象。";
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return "参数必须是 JSON 对象。";
             var unknown = doc.RootElement.EnumerateObject()
                 .Select(p => p.Name)
                 .FirstOrDefault(name => name != "command" && !allowed.Contains(name, StringComparer.Ordinal));
-            return unknown is null ? null : $"`{command}` 不支持参数 `{unknown}`。";
+            if (unknown is null) return null;
+
+            // ⚠️ **把「这个子命令接受哪些」说出来**（2026-11-25）：从前只说「不支持参数 `path`」，
+            // 而模型**无法知道** `status` 一个参数都不收（实测：`status` + `path` 撞了 5 次、
+            // `show` + `limit` 2 次）——它下一轮只会换一个键再猜。
+            var accepts = allowed.Length == 0 ? "（它不接受任何别的参数）" : $"（它接受：{string.Join(" / ", allowed)}）";
+            return $"`{command}` 不支持参数 `{unknown}`{accepts}。" + ToolArgs.Echo(json);
         }
         catch (System.Text.Json.JsonException)
         {
-            return "Git 工具参数必须是合法 JSON 对象。";
+            return "Git 工具参数必须是合法 JSON 对象。" + ToolArgs.Echo(json);
         }
     }
 

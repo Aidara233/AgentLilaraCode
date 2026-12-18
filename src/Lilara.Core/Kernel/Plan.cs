@@ -150,7 +150,6 @@ public static class PlanTree
             if (edit.Ids is not { Count: > 0 }) return (null, "remove 需要至少一个节点 id。");
             var roots = current?.Nodes.ToList() ?? [];
             foreach (var id in edit.Ids) if (!Remove(roots, id)) return (null, $"找不到节点 '{id}'。");
-            Prune(roots);
             var (remaining, error) = Create(roots, now);
             return error is not null ? (null, error) : (WithT0(remaining, current?.T0, now), null);
         }
@@ -167,7 +166,6 @@ public static class PlanTree
             return (current, $"计划已变化；当前节点是 {leaf.Id}：{leaf.Title}。请按当前计划继续。");
         var roots = current!.Nodes.ToList();
         if (!Remove(roots, expectedId)) return (current, "计划已变化；请重新读取当前计划。");
-        Prune(roots);
         var (remaining, error) = Create(roots, now);
         if (error is not null) return (current, error);
         var stored = WithT0(remaining, current.T0, now);
@@ -201,8 +199,6 @@ public static class PlanTree
                 if (++count > MaxNodes) { error = $"计划最多 {MaxNodes} 个节点。"; return; }
                 if (string.IsNullOrWhiteSpace(node.Id) || !seen.Add(node.Id)) { error = "节点 id 必须非空且全树唯一。"; return; }
                 if (string.IsNullOrWhiteSpace(node.Title) || node.Title.Length > MaxTitleChars) { error = $"标题必须为 1..{MaxTitleChars} 个字符。"; return; }
-                if (node.Children.Count == 0 && (string.IsNullOrWhiteSpace(node.Body) || node.Body.Length > MaxBodyChars))
-                { error = $"叶子节点正文必须为 1..{MaxBodyChars} 个字符。"; return; }
                 if (node.Body?.Length > MaxBodyChars) { error = $"正文最多 {MaxBodyChars} 个字符。"; return; }
                 Validate(node.Children, depth + 1);
                 if (error is not null) return;
@@ -237,7 +233,7 @@ public static class PlanTree
         {
             var leaf = node.Children.Count == 0;
             lines.Add($"{new string(' ', depth * 2)}{(leaf ? (node.Id == currentId ? "▶" : "○") : "▸")} {node.Title} [{node.Id}]");
-            if (leaf) lines.Add($"{new string(' ', depth * 2 + 2)}正文：{node.Body}");
+            if (leaf && !string.IsNullOrWhiteSpace(node.Body)) lines.Add($"{new string(' ', depth * 2 + 2)}正文：{node.Body}");
             RenderNodes(node.Children, depth + 1, currentId, lines);
         }
     }
@@ -273,26 +269,45 @@ public static class PlanTree
         return false;
     }
 
+    /// <summary>
+    /// 按 id 删掉一个节点（含它的子节点）。
+    ///
+    /// <para>⚠️ <b>「被删空的分支自己也要走」在这里做，不在一个事后清扫里</b>（2026-12-11）：
+    /// 分支只是分组，它没有正文；最后一个子节点走掉之后，它**与一个叶子在结构上完全一样**
+    /// （<c>Children</c> 都是空列表）。事后再判「它以前是不是分支」已经判不出来
+    /// —— 旧实现里的 <c>Prune</c> 拿 <c>node.Children.Count &gt; 0</c> 当判据，
+    /// 而它被调用的那一刻这个节点已经被这里的 <c>node with { Children = children }</c>
+    /// 写成了空列表 ⇒ 判据**恒不成立** ⇒ 清扫一次都没生效过。</para>
+    ///
+    /// <para>后果是具体的，而且正是用户报的那个：分支留下来变成一个**没有正文的叶子**
+    /// （叶子曾经必须有正文）⇒ 每次 <c>advance_plan</c> 都回
+    /// 「叶子节点正文必须为 1..2000 个字符。」，而这条错误**重试也不会变**
+    /// —— 它说的不是这次推进，是树里那个已经不该存在的分组。
+    /// （叶子可无正文之后它不再报错，但那个分支标题会被 <see cref="Current"/> 当成下一步要做的事，
+    /// 仍然是错的。）⇒ 判据必须放在**知道它刚才还有子节点的那个位置**：就是下面递归回来的这两行。</para>
+    ///
+    /// <para>⚠️ <b>级联由递归自己完成</b>：这一层把空了的父节点删掉之后，上一层同样会在
+    /// 递归回来时发现「我的子节点列表空了」——所以嵌套分组会一路剪到底，不需要第二个循环。</para>
+    /// </summary>
     private static bool Remove(List<PlanNode> nodes, string id)
     {
         var i = nodes.FindIndex(n => n.Id == id);
         if (i >= 0) { nodes.RemoveAt(i); return true; }
         for (i = 0; i < nodes.Count; i++)
         {
-            var children = nodes[i].Children.ToList();
+            var node = nodes[i];
+            // ⚠️ 叶子装不下任何人（它自己那一格已经在上面 `FindIndex` 判过），
+            // 因此空 `Children` 直接跳过——否则每个叶子都要进一次注定失败的递归。
+            if (node.Children.Count == 0) continue;
+
+            var children = node.Children.ToList();
             if (!Remove(children, id)) continue;
-            nodes[i] = nodes[i] with { Children = children }; return true;
+
+            // ⚠️ 子节点被删空 ⇒ 这个分支没有东西可分组了，跟着一起走（理由见上面的注释）。
+            if (children.Count == 0) nodes.RemoveAt(i);
+            else nodes[i] = node with { Children = children };
+            return true;
         }
         return false;
-    }
-
-    private static void Prune(List<PlanNode> nodes)
-    {
-        for (var i = nodes.Count - 1; i >= 0; i--)
-        {
-            var node = nodes[i]; var children = node.Children.ToList(); Prune(children);
-            if (node.Children.Count > 0 && children.Count == 0) nodes.RemoveAt(i);
-            else if (children.Count != node.Children.Count) nodes[i] = node with { Children = children };
-        }
     }
 }

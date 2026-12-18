@@ -5,43 +5,112 @@ namespace Lilara.Core.Session.Tools;
 
 public static class PlanJson
 {
+    /// <summary>
+    /// **一句形状示例**——每次报错都带上它（2026-11-25）。
+    ///
+    /// <para>⚠️ 理由是一句实测：盘上「计划参数格式不正确。」出现过 **32 次**，而那句
+    /// **既没说哪个键不对、也没说该长什么样** ⇒ 模型唯一能做的事就是再猜一遍，
+    /// 然后撞上同一句。形状就在 schema 里，说出来的成本是零。</para>
+    /// </summary>
+    public const string Shape =
+        """{"operation":"overwrite","nodes":[{"title":"要做的事","body":"为什么、验收什么","children":[{"title":"子步骤"}]}]}""";
+
     public static (PlanEdit? Edit, string? Error) ParseEdit(string json)
     {
+        // ⚠️ **两句错要分开说**（2026-11-25）：`JsonException` 有两个完全不同的来路——
+        // ① 文本本身不是 JSON（解析器抛，Message 里带行 / 字节位置）；
+        // ② **语义不对**（缺 `title`、`nodes` 不是数组……）。
+        // 从前它们共用一句「计划参数格式不正确。」；改细之后若仍共用一个 catch，
+        // ② 会被写成「不是合法的 JSON」——那句话**指错了方向**（模型会去修语法，而语法没错）。
+        // ⇒ 解析单独一个 try，语义错误由下面各分支自己返回。
+        JsonDocument doc;
         try
         {
-            using var doc = JsonDocument.Parse(json);
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            return (null, $"`arguments` 不是合法的 JSON：{ex.Message}");
+        }
+
+        using (doc)
+        {
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return (null, "参数必须是对象。");
-            var operation = root.TryGetProperty("operation", out var op) && op.ValueKind == JsonValueKind.String ? op.GetString() : null;
-            IReadOnlyList<PlanNode>? nodes = null;
+            if (root.ValueKind != JsonValueKind.Object)
+                return (null, $"`arguments` 必须是一个 JSON 对象，给的是 {root.ValueKind}。");
+
+            var operation = root.TryGetProperty("operation", out var op) && op.ValueKind == JsonValueKind.String
+                ? op.GetString()
+                : null;
+
+            List<PlanNode>? parsedNodes = null;
             if (root.TryGetProperty("nodes", out var ns))
             {
-                if (ns.ValueKind != JsonValueKind.Array) return (null, "nodes 必须是数组。");
-                nodes = ns.EnumerateArray().Select(ParseNode).ToList();
+                if (ns.ValueKind != JsonValueKind.Array)
+                    return (null, $"`nodes` 必须是数组，给的是 {ns.ValueKind}。");
+
+                parsedNodes = [];
+                foreach (var (element, i) in ns.EnumerateArray().Select((e, i) => (e, i)))
+                {
+                    var (node, nodeError) = ParseNode(element, $"nodes[{i}]");
+                    if (nodeError is not null) return (null, nodeError);
+                    parsedNodes.Add(node!);
+                }
             }
-            if (operation == "overwrite" && nodes is null) return (null, "overwrite 需要 nodes 数组。");
+
+            IReadOnlyList<PlanNode>? nodes = parsedNodes;
+
+            if (operation == "overwrite" && nodes is null) return (null, "`operation=overwrite` 需要 `nodes` 数组。");
+
             var parent = root.TryGetProperty("parentId", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             int? index = root.TryGetProperty("index", out var ix) && ix.TryGetInt32(out var n) ? n : null;
             IReadOnlyList<string>? ids = root.TryGetProperty("ids", out var idList) && idList.ValueKind == JsonValueKind.Array
                 ? idList.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToList() : null;
-            return operation is null ? (null, "缺少 operation。") : (new PlanEdit(operation, nodes, parent, index, ids), null);
+
+            if (operation is null) return (null, "缺少 `operation`（overwrite / insert / remove 之一）。");
+            if (operation is not ("overwrite" or "insert" or "remove"))
+                return (null, $"`operation` 只能是 overwrite / insert / remove，给的是 '{operation}'。");
+
+            return (new PlanEdit(operation, nodes, parent, index, ids), null);
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
-        { return (null, "计划参数格式不正确。"); }
     }
 
-    private static PlanNode ParseNode(JsonElement element)
+    /// <summary>
+    /// 一个节点。⚠️ **每个「不对」都带路径与原因**（2026-11-25）：
+    /// 从前这里 Throw 一个**没有消息**的 <see cref="JsonException"/>，于是所有节点级错误
+    /// （缺 `title`、`children` 不是数组、节点不是对象）在工具层**长得一模一样**
+    /// ——「计划参数格式不正确」。模型据此无法知道是哪一个节点、哪个键。
+    /// </summary>
+    private static (PlanNode? Node, string? Error) ParseNode(JsonElement element, string where)
     {
-        if (element.ValueKind != JsonValueKind.Object) throw new JsonException();
-        string Required(string key) => element.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()! : throw new JsonException();
-        var id = element.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString()! : Guid.NewGuid().ToString("N");
-        var title = Required("title");
+        if (element.ValueKind != JsonValueKind.Object)
+            return (null, $"{where} 必须是一个对象，给的是 {element.ValueKind}。");
+
+        if (!element.TryGetProperty("title", out var titleEl) || titleEl.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(titleEl.GetString()))
+            return (null, $"{where} 缺少 `title`（标题，非空字符串）。");
+
         var body = element.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() : null;
-        var children = element.TryGetProperty("children", out var c)
-            ? c.ValueKind == JsonValueKind.Array ? c.EnumerateArray().Select(ParseNode).ToList() : throw new JsonException()
-            : [];
-        return new PlanNode { Id = id, Title = title, Body = body, Children = children };
+
+        List<PlanNode> children = [];
+        if (element.TryGetProperty("children", out var c))
+        {
+            if (c.ValueKind != JsonValueKind.Array)
+                return (null, $"{where}.children 必须是数组，给的是 {c.ValueKind}。");
+
+            foreach (var (child, i) in c.EnumerateArray().Select((e, i) => (e, i)))
+            {
+                var (node, error) = ParseNode(child, $"{where}.children[{i}]");
+                if (error is not null) return (null, error);
+                children.Add(node!);
+            }
+        }
+
+        var id = element.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
+            ? idEl.GetString()!
+            : Guid.NewGuid().ToString("N");
+
+        return (new PlanNode { Id = id, Title = titleEl.GetString()!, Body = body, Children = children }, null);
     }
 }
 
@@ -60,19 +129,26 @@ public sealed class PlanTool : ITool
     public PermissionClass PermissionClass => PermissionClass.ReadOnly;
     public string Description =>
         "维护本会话的剩余计划树。**多步骤、或方向还没定的任务，先在这里写计划**：分支用来分组，"
-        + "叶子是要执行的一步（叶子的 body 会作为当前步的说明出现在上下文里，写清要做什么）。"
+        + "叶子是要执行的一步，标题写清要做什么；body 可省略，填写时会作为补充说明出现在上下文里。"
         + "树每步都会重新渲染给你——它是跨步持久的工作台，不是一次性笔记。"
         + "operation=overwrite 整棵替换普通树（空数组 = 清空），insert 插到根或某个**分支**下"
         + "（插到叶子下会被拒），remove 按 id 删除（含子树）。"
         + "节点 id 可省略（核心会生成）；要在后续编辑里引用某个节点，就用上下文里显示的那个 id。"
-        + "上限：64 个节点、6 层、标题 160 字、叶子 body 2000 字。"
+        + "上限：64 个节点、6 层、标题 160 字、body 2000 字。"
         + "⚠️ 用户设置的 T0 是固定长期任务，本工具不能修改或删除它；advance_plan 也移除不了它。";
     public string ParametersSchemaJson => """{"type":"object","properties":{"operation":{"type":"string","enum":["overwrite","insert","remove"]},"nodes":{"type":"array"},"parentId":{"type":"string"},"index":{"type":"integer"},"ids":{"type":"array","items":{"type":"string"}}},"required":["operation"]}""";
 
     public Task<ToolOutcome> RunAsync(ToolCall call, IToolContext context, CancellationToken ct)
     {
+        // ⚠️ **报错要连着「你发的是」与「它该长什么样」**（2026-11-25，见 `PlanJson.Shape`
+        // 与 `ToolArgs.Echo` 的注释）：计划工具是盘上**最高频**的一条软错，
+        // 而从前那句「计划参数格式不正确。」对模型等于没有信息。
         var (edit, error) = PlanJson.ParseEdit(call.ArgumentsJson);
-        if (error is not null) return Task.FromResult(ToolText.Of(error));
+        if (error is not null)
+            return Task.FromResult(ToolText.Of(
+                $"`plan` 这次没有改动任何东西：{error}"
+                + ToolArgs.Echo(call.ArgumentsJson)
+                + $"\n形状示例：`{PlanJson.Shape}`"));
 
         // ⚠️ 普通计划工具只能改树里的普通节点。PlanTree.Apply 会保留 Context.Plan.T0。
         var current = (context as SessionToolContext)?.Plan;

@@ -41,10 +41,12 @@ public sealed class GitWriteTool : ITool
         using (root)
         {
             var json = root!.RootElement;
-            if (json.ValueKind != JsonValueKind.Object) return Outcome("参数必须是 JSON 对象。");
+            if (json.ValueKind != JsonValueKind.Object)
+                return Outcome("参数必须是 JSON 对象。" + ToolArgs.Echo(call.ArgumentsJson));
             var operation = String(json, "operation");
             if (operation is not ("add" or "unstage" or "commit" or "branch_create" or "tag_create"))
-                return Outcome("`operation` 必须是 add、unstage、commit、branch_create 或 tag_create。");
+                return Outcome("`operation` 必须是 add、unstage、commit、branch_create 或 tag_create。"
+                               + ToolArgs.Echo(call.ArgumentsJson));
 
             var allowed = operation switch
             {
@@ -55,7 +57,14 @@ public sealed class GitWriteTool : ITool
             };
             var unknown = json.EnumerateObject().Select(p => p.Name)
                 .FirstOrDefault(name => name != "operation" && !allowed.Contains(name, StringComparer.Ordinal));
-            if (unknown is not null) return Outcome($"`{operation}` 不支持参数 `{unknown}`。");
+            if (unknown is not null)
+            {
+                // ⚠️ **同 `git_read`**：说出这个 operation 接受哪些（2026-11-25）。
+                // 实测：`commit` + `paths` 撞了 12 次、`add` + `message` 4 次——两种都是
+                // 「把另一个操作的参数带过来了」，而它读完那句仍然不知道正确的键是什么。
+                var accepts = $"（`{operation}` 接受：{string.Join(" / ", allowed)}）";
+                return Outcome($"`{operation}` 不支持参数 `{unknown}`{accepts}。" + ToolArgs.Echo(json.GetRawText()));
+            }
 
             var args = new List<string>();
             string summary;

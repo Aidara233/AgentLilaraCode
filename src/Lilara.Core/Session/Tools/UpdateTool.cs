@@ -68,18 +68,21 @@ public sealed class UpdateTool : ITool
     {
         var rel = ToolArgs.String(call.ArgumentsJson, "path");
         if (string.IsNullOrWhiteSpace(rel))
-            return Task.FromResult(ToolText.Of("缺少 `path` 参数。要改哪个文件？"));
+            return Task.FromResult(ToolText.Of(
+                "缺少 `path` 参数（它要 `path` / `old` / `new` 三个）。要改哪个文件？" + ToolArgs.Echo(call.ArgumentsJson)));
 
         var old = ToolArgs.String(call.ArgumentsJson, "old");
         if (old is null)
-            return Task.FromResult(ToolText.Of("缺少 `old` 参数。要被替换掉的原文是什么？"));
+            return Task.FromResult(ToolText.Of(
+                "缺少 `old` 参数（它要 `path` / `old` / `new` 三个）。要被替换掉的原文是什么？" + ToolArgs.Echo(call.ArgumentsJson)));
 
         // ⚠️ **`new` 单独判「键在不在」**：空串是**合法**的（= 删掉那一段），
         // 而 `ToolArgs.String` 对「键缺失」与「值就是空串」给出的是**同一个结果**。
         // ⇒ 用 `HasKey` 把两件事分开，否则「没给 new」会被当成「删掉」——一次静默的删除。
         // （同 `read` 的 `limit` 那条：显式给了但取不出数，要**说清**，不能悄悄当成"没给"。）
         if (!HasKey(call.ArgumentsJson, "new"))
-            return Task.FromResult(ToolText.Of("缺少 `new` 参数。换成什么？（给空串表示删掉 `old`。）"));
+            return Task.FromResult(ToolText.Of(
+                "缺少 `new` 参数。换成什么？（给空串表示删掉 `old`。）" + ToolArgs.Echo(call.ArgumentsJson)));
 
         var @new = ToolArgs.String(call.ArgumentsJson, "new") ?? "";
 

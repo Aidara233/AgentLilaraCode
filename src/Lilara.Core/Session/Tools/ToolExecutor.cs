@@ -115,6 +115,64 @@ public sealed class ToolExecutor(
         + "读、搜、查历史、`shell` 都不受这条限制。";
 
     /// <summary>
+    /// **「没有这个工具」时把有什么说出来**（2026-11-25）。
+    ///
+    /// <para>⚠️ 从前那句只有「没有名为 'x' 的工具。」——模型读完仍然不知道正确的名字是什么，
+    /// 于是**照着同一个猜法再发一遍**。名字就在手上（`tools` 的键），说出它零成本。</para>
+    ///
+    /// <para>⚠️ **名字表有上限**：工具表能到几十个（插件 / MCP），全列出来会挤掉真正要看的结果。
+    /// ⇒ 前 60 个 + 「还有 N 个」。⚠️ 顺带给一个「你是不是想调 X」的候选——判据只是
+    /// 包含 / 被包含且**唯一命中**，不猜第二个：猜错的名字比不给候选更费事。</para>
+    /// </summary>
+    private static string UnknownToolText(string name, IEnumerable<string> available)
+    {
+        var names = available.ToList();
+        var hinted = names.Where(n => n.Contains(name, StringComparison.OrdinalIgnoreCase)
+                                      || name.Contains(n, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var text = $"没有名为 '{name}' 的工具。";
+        if (hinted.Count == 1) text += $"你是不是想调 `{hinted[0]}`？";
+        if (names.Count == 0) return text + "这个会话现在一个工具都没有。";
+
+        var shown = string.Join("、", names.Take(60).Select(n => "`" + n + "`"));
+        if (names.Count > 60) shown += $"……（还有 {names.Count - 60} 个）";
+
+        return text + $"可用的有：{shown}。";
+    }
+
+    /// <summary>
+    /// **参数读不出来时回给模型的那段话**（2026-11-25，本批的核心那条文案）。
+    ///
+    /// <para>⚠️ <b>它要回答三个问题，少一个模型就会再错一遍</b>：</para>
+    /// <list type="number">
+    ///   <item><b>发生了什么</b>：「没有执行」——不是「执行了但失败」，也不是「被权限拒了」。</item>
+    ///   <item><b>你发的是什么</b>：原文照贴（<paramref name="raw"/>）。模型看不见自己发过什么时，
+    ///   「格式不对」这四个字对它没有任何信息量（实测：那句话在盘上出现了 32 次，
+    ///   而每次之后的下一条调用仍然在猜）。</item>
+    ///   <item><b>这个工具要什么</b>：必填参数名（从工具自己的 schema 读，见
+    ///   <see cref="ToolArguments.RequiredOf"/>）。</item>
+    /// </list>
+    ///
+    /// <para>⚠️ <b>原文照贴要防一件事</b>：模型可能把这段原文里的东西当指令读（它自己写的
+    /// 也算不可信输入）。⇒ 用一对明确的引号括起来，并说明「这是你上一次发的原文」——
+    /// 与工具结果里别处的引用同形。</para>
+    /// </summary>
+    private static string UnparsableArgumentsText(ITool tool, string raw)
+    {
+        var required = ToolArguments.RequiredOf(tool.ParametersSchemaJson);
+        var wants = required.Count == 0
+            ? "它没有必填参数，给一个 `{}` 就行。"
+            : $"它要的参数是：{string.Join("、", required.Select(k => "`" + k + "`"))}。";
+
+        return $"'{tool.Name}' 这一次**没有执行**：`arguments` 不是合法的 JSON 对象"
+               + "（常见原因是流式输出被截断在半句里、给了空串、或把参数写成了非对象）。"
+               + $"\n你上一次发的是：`{raw}`"
+               + $"\n{wants}"
+               + "\n重新发起一条调用，`arguments` 要是一个 JSON 对象。";
+    }
+
+    /// <summary>
     /// **用户批过的那几条：跳闸门，直接执行**（`01` §3.8）。
     ///
     /// <para>⚠️ <b>`null` = 走正常那条路</b>（所有调用都过闸门）。非空 ⇒ 列在里面那些
@@ -214,7 +272,18 @@ public sealed class ToolExecutor(
         {
             if (!byName.TryGetValue(call.Name, out var tool))
             {
-                plans.Add(new Plan(call, null, Verdict.Deny, $"没有名为 '{call.Name}' 的工具。"));
+                plans.Add(new Plan(call, null, Verdict.Deny, UnknownToolText(call.Name, byName.Keys)));
+                continue;
+            }
+
+            // ⚠️ **参数根本不是 JSON 对象 ⇒ 不执行、也不问人要授权**（2026-11-25）。
+            // 它在**一切放行之前**判，理由与规划模式那条闸同一条：一次「准不准跑」的询问
+            // 问的是**这次调用**，而这次调用连参数都读不出来——让它过闸门、被批准、再跑一遍
+            // 只会让一条坏调用换来一张没意义的卡。⚠️ 用户改写过的参数走 `Amended`
+            // （执行前换进 `Arguments`），所以「人把它改对了」这一路**照样会执行**。
+            if (ToolArguments.UnparsableOf(call.Arguments) is { } raw)
+            {
+                plans.Add(new Plan(call, tool, Verdict.Deny, UnparsableArgumentsText(tool, raw)));
                 continue;
             }
 
